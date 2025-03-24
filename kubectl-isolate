@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# version 1.1.0
+# copy in $HOME/kubectl.d + chmod +x
+
+# test if running inside tmux
+if [ -z $TMUX ]; then
+    echo "I cannot work outside of tmux..."
+    exit 1
+fi
+
+send() {
+# generic function for sendinf input to tmux pane
+    tmux send-keys -t $TMUX_PANE "$1" Enter
+}
+
+isolate() {
+# isolate current kubeconfig in the current tmux pane
+
+    # test if current pane is already isolate
+    if [ ! -z $ISOLATED_KUBECONFIG ]; then
+        echo "I'm already isolated !"
+        exit 2
+    fi
+
+    # backup current kubeconfig env va if exist
+    if [ ! -z $KUBECONFIG ]; then
+        echo "In case of... I back up the current KUBECONFIG env var."
+        send "export OLD_KUBECONFIG=$KUBECONFIG" 
+        
+    fi
+
+    # create temp file
+    echo "Preparing..."
+    tmp=$(mktemp /tmp/kubeconfig.XXXXX)
+    send "export ISOLATED_KUBECONFIG_PATH=$tmp"
+
+    # copy current context full kubeconfig to temp file
+    echo "Isolating..."
+    kubectl config view --raw --minify > $tmp
+
+    # set KUBECONFIG env var to current tmux pane
+    echo "Exporting..."
+    send "export KUBECONFIG=$tmp"
+}
+
+unisolate() {
+    # test if current pane is already isolate
+    if [ -z $ISOLATED_KUBECONFIG ]; then
+        echo "I'm not isolated..."
+        exit 3
+    fi
+
+    # choose actions if before was with or without KUBECONFIG
+    if [ ! -z $OLD_KUBECONFIG ]; then
+        echo "Retrieving old kubeconfig..."
+        send "export KUBECONFIG=$OLD_KUBECONFIG"
+        send "unset OLD_KUBECONFIG"
+        send "unset ISOLATED_KUBECONFIG"
+    else
+        echo "Using $HOME/.kube/config"
+        send "unset KUBECONFIG"
+        send "unset ISOLATED_KUBECONFIG"
+    fi
+
+    # remove temp file and associated env var
+    rm $ISOLATED_KUBECONFIG_PATH
+    send "unset ISOLATED_KUBECONFIG_PATH"
+}
+
+# handle arguments
+while getopts "up" option
+do
+    case $option in
+        u)
+            unisolate
+            exit 0
+            ;;
+        p)
+            unisolate
+            rm /tmp/kubeconfig.*
+            exit 0
+            ;;
+    esac
+done
+
+# isolate and set state env var
+isolate
+send "export ISOLATED_KUBECONFIG=enabled"
+exit 0
